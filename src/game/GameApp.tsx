@@ -248,13 +248,13 @@ export function GameApp() {
                   {Math.ceil(hud.hp)} / {hud.maxHp}
                 </p>
                 <div className="mt-1 h-1.5 overflow-hidden rounded-md bg-raised">
-                  <div className={hud.surge >= 1 ? "h-full bg-accent" : "h-full bg-spell"} style={{ width: `${Math.round(hud.surge * 100)}%` }} />
+                  <div className={hud.surge >= 1 ? "rift-surge-ready h-full bg-accent" : "h-full bg-spell"} style={{ width: `${Math.round(hud.surge * 100)}%` }} />
                 </div>
                 {stickOn ? (
-                  <p className="text-xs text-muted">{hud.surge >= 1 ? "Surge ready · E / Space" : `Surge ${Math.floor(hud.surge * 100)}%`}</p>
+                  <p className={hud.surge >= 1 ? "rift-surge-ready text-xs text-muted" : "text-xs text-muted"}>{hud.surge >= 1 ? "Surge ready · E / Space" : `Surge ${Math.floor(hud.surge * 100)}%`}</p>
                 ) : (
                   // Keyboard layout: always show the Surge keys so the control is discoverable.
-                  <p className={hud.surge >= 1 ? "text-xs font-semibold text-accent" : "text-xs text-fg"}>
+                  <p className={hud.surge >= 1 ? "rift-surge-ready text-xs font-semibold text-accent" : "text-xs text-fg"}>
                     {hud.surge >= 1 ? "Surge ready! Press E / Space" : `Surge ${Math.floor(hud.surge * 100)}% · E / Space`}
                   </p>
                 )}
@@ -273,7 +273,7 @@ export function GameApp() {
               </div>
             </div>
             {hud.banner && (
-              <p className="self-center rounded-md bg-surface/90 px-4 py-2 font-display text-accent">{hud.banner}</p>
+              <p key={hud.banner} className="rift-banner self-center rounded-md bg-surface/90 px-4 py-2 font-display text-accent">{hud.banner}</p>
             )}
             {/* Armor slots live only in the pause menu's Gear tab. Gear auto-equips by tier, so no swap prompt. */}
             <div />

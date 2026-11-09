@@ -189,6 +189,10 @@ export class Game {
   pickupT = 0;
   /** Juice (feel only, never saved): seconds of hit-stop left; frame() skips sim steps while > 0. */
   hitStop = 0;
+  /** Feel-only red edge flash, about 0..1. Never saved. */
+  hurtFlash = 0;
+  /** True after the surge-ready chirp until the meter drops under SURGE.max. */
+  private surgeReadyChirped = false;
   private comboWordT = 0;
   /** 30-second wave twists (transient, never saved). */
   twist: TwistId | "" = "";
@@ -430,8 +434,10 @@ export class Game {
     this.pollSurge();
     if (this.mode === "playing" && !this.hold && this.hitStop > 0) {
       // Hit-stop: freeze the sim for a few frames (render keeps going, shake keeps decaying).
-      this.hitStop = Math.max(0, this.hitStop - Math.min(0.1, dt));
-      this.shake *= Math.exp(-Math.min(0.1, dt) * 7);
+      const hdt = Math.min(0.1, dt);
+      this.hitStop = Math.max(0, this.hitStop - hdt);
+      this.shake *= Math.exp(-hdt * 7);
+      this.hurtFlash *= Math.exp(-hdt * HURT_FLASH.decay);
     } else if (this.mode === "playing" && !this.hold) {
       this.accum += Math.min(0.1, dt);
       let guard = 0;
@@ -465,6 +471,8 @@ export class Game {
   }
 
   private blank(seed: number, level: number, hero: HeroId): RunSave {
+    this.hurtFlash = 0;
+    this.surgeReadyChirped = false;
     return {
       version: 1,
       level,
@@ -503,6 +511,8 @@ export class Game {
     this.plusT = 0;
     this.pickupT = 0;
     this.hitStop = 0;
+    this.hurtFlash = 0;
+    this.surgeReadyChirped = false;
     this.comboWordT = 0;
     this.lastCombo = "";
     this.twist = "";
@@ -542,6 +552,7 @@ export class Game {
     this.player.vx = 0;
     this.player.vy = 0;
     this.audio.setVolumes(this.settings.master / 100, this.settings.music / 100, this.settings.sfx / 100);
+    this.audio.wave();
   }
 
   private buildWorld(): void {
@@ -611,6 +622,7 @@ export class Game {
   surge(): boolean {
     if (this.mode !== "playing" || this.surgeMeter < SURGE.max) return false;
     this.surgeMeter = 0;
+    this.noteSurgeReady();
     this.surgeFx = SURGE.fxTime;
     const diff = DIFF[this.diffIndex] ?? DIFF[2];
     const dmg = 34 * SURGE.mul * diff.hp * (1 + (this.wave - 1) * 0.16) * (1 + (this.level - 1) * 0.2) * (this.quick ? 0.35 : 1);
@@ -726,6 +738,7 @@ export class Game {
       this.camY += (this.player.y - this.camY) * k;
     }
     this.shake *= Math.exp(-dt * 7);
+    this.hurtFlash *= Math.exp(-dt * HURT_FLASH.decay);
 
     this.spawnStep(dt);
     this.twistStep(dt);
@@ -739,6 +752,7 @@ export class Game {
     if (this.wave >= 5) {
       this.portal.hp = Math.min(this.portal.maxHp, this.portal.hp + this.portal.regen * dt);
     }
+    this.noteSurgeReady();
     if (this.portal.hp <= 0) {
       this.win();
       return;
@@ -1174,8 +1188,15 @@ export class Game {
     this.spawnT = 0.02;
     this.fought = true;
     this.gap = 0;
-    this.banner = this.wave === 5 ? "The seal cracks" : `Wave ${this.wave}`;
-    this.bannerT = 1.5;
+    this.announceWave(this.wave === 5 ? "The seal cracks" : `Wave ${this.wave}`, 1.5);
+  }
+
+  /** Shows a Wave N / seal banner. Chirps only when that banner actually starts. */
+  private announceWave(text: string, seconds: number): void {
+    const starting = this.banner !== text || this.bannerT <= 0;
+    this.banner = text;
+    this.bannerT = seconds;
+    if (starting) this.audio.wave();
   }
 
   private spawnOne(elite: boolean): void {
@@ -1241,8 +1262,7 @@ export class Game {
     this.wave += 1;
     this.gap = 1.15;
     this.fought = false;
-    this.banner = this.wave === 5 ? "The seal cracks" : `Wave ${this.wave}`;
-    this.bannerT = 1.4;
+    this.announceWave(this.wave === 5 ? "The seal cracks" : `Wave ${this.wave}`, 1.4);
     if (this.wave === 5) this.audio.portal();
   }
 
@@ -1403,6 +1423,7 @@ export class Game {
       if (this.hitsProp(x, y, SHRINE.propClear) || this.lavaAt(x, y)) continue;
       if (Math.hypot(x - this.portal.x, y - this.portal.y) < this.portal.r + 80) continue;
       Object.assign(this.shrine, { alive: true, x, y, t: SHRINE.life, kind });
+      this.audio.shrineAppear();
       return true;
     }
     return false;
@@ -1609,6 +1630,7 @@ export class Game {
     this.twistN += 1;
     this.banner = `Twist: ${TWISTS[id].name}!`;
     this.bannerT = 2;
+    this.audio.twist();
     this.rainT = 0.6;
     const free = () => this.enemies.filter((e) => !e.alive).length > 4;
     if (id === "swarm") {
@@ -1657,6 +1679,7 @@ export class Game {
       if (this.comboWordT > 0) return;
       this.comboWordT = COMBO.wordGap;
       this.surgeMeter = Math.min(SURGE.max, this.surgeMeter + SURGE.combo);
+      this.noteSurgeReady();
       this.popNum(e.x, spriteTop(e) - 38, text, color);
     };
     if (c.id === "shatter") {
@@ -1743,6 +1766,7 @@ export class Game {
     this.shake = Math.min(JUICE.shakeCap, this.shake + size * (e.elite ? JUICE.shakeElite : JUICE.shakeHit));
     if (e.elite) this.hitStop = Math.max(this.hitStop, JUICE.stopElite);
     this.popNum(e.x, spriteTop(e) - 14, Math.max(1, Math.round(dmg)), dmg >= JUICE.bigHit ? "#ffd27a" : "#ffffff");
+    if (e.hp > 0) this.audio.hit();
   }
 
   /** Spawns a floating number/word; reuses the oldest when full. */
@@ -1766,7 +1790,8 @@ export class Game {
     this.shake = Math.min(JUICE.shakeCap, this.shake + (e.elite ? JUICE.shakeEliteKill : JUICE.shakeKill));
     this.kills += 1;
     this.surgeMeter = Math.min(SURGE.max, this.surgeMeter + (e.elite ? SURGE.elite : SURGE.kill));
-    this.audio.hit();
+    this.noteSurgeReady();
+    this.audio.kill(e.elite);
     this.burst(e.x, e.y, e.elite ? "#e0b15a" : "#c8c2b4", e.elite ? 10 : 5);
     const elite = e.elite;
     if (elite || this.rng() < 0.18) this.spawnDrop(e.x, e.y, elite);
@@ -1904,7 +1929,18 @@ export class Game {
     this.player.hp -= amount * (1 - this.totals().def);
     this.player.hurtCd = 0.62;
     this.shake = Math.min(12, this.shake + 5);
+    this.hurtFlash = HURT_FLASH.peak;
     this.audio.hurt();
+  }
+
+  /** Edge-triggered surge-ready chirp. Does not change the meter or damage. */
+  private noteSurgeReady(): void {
+    if (this.surgeMeter >= SURGE.max) {
+      if (!this.surgeReadyChirped) {
+        this.surgeReadyChirped = true;
+        this.audio.surgeReady();
+      }
+    } else this.surgeReadyChirped = false;
   }
 
   private beamsStep(dt: number): void {
@@ -2089,6 +2125,9 @@ export const COMBOS = [
 export const COMBO = { shatterR: 72, shatterMul: 0.6, chainJumps: 2, chainR: 150, chainMul: 0.5, frostSlow: 3, steamR: 44, steamMul: 0.3, wordGap: 0.45 };
 const MAX_NUMS = 40;
 export type DmgNum = { alive: boolean; x: number; y: number; v: number; t: number; color: string; text: string };
+/** Feel-only red edge when the player takes damage. Not HP and not damage. */
+export const HURT_FLASH = { peak: 0.35, decay: 6, drawAt: 0.02 };
+
 /** Hit-feel tuning (BALANCE.md "Juice"); none of these change damage or HP. */
 export const JUICE = {
   flash: 0.09,

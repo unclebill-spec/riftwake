@@ -1,4 +1,4 @@
-import { ARENA_SIZE, BUFFS, PICKUP_TEXT_TIME, ELITE_MOVE, SHRINE, SURGE, IMPACT_TIME, NUM_TIME, PLUS_TIME, TWIST, type Game } from "@/game/sim";
+import { ARENA_SIZE, BUFFS, PICKUP_TEXT_TIME, ELITE_MOVE, HURT_FLASH, SHRINE, SURGE, IMPACT_TIME, NUM_TIME, PLUS_TIME, TWIST, type Game } from "@/game/sim";
 import {
   blit,
   drawFloorTile,
@@ -284,6 +284,7 @@ export function renderGame(game: Game, ctx: CanvasRenderingContext2D, w: number,
   drawNums(ctx, game);
   ctx.restore();
   vignette(ctx, w, h);
+  if (game.hurtFlash > HURT_FLASH.drawAt) hurtVignette(ctx, w, h, game.hurtFlash);
   if (game.player.hurtCd > 0.5) {
     ctx.fillStyle = "rgba(180, 40, 32, 0.16)";
     ctx.fillRect(0, 0, w, h);
@@ -664,6 +665,17 @@ function vignette(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   const g = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.2, w / 2, h / 2, Math.max(w, h) * 0.62);
   g.addColorStop(0, "rgba(0,0,0,0)");
   g.addColorStop(1, "rgba(0,0,0,0.55)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+}
+
+/** Soft danger-red edge (#d2644a). Alpha follows hurtFlash. Cosmetic only. */
+function hurtVignette(ctx: CanvasRenderingContext2D, w: number, h: number, k: number): void {
+  const g = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.42, w / 2, h / 2, Math.max(w, h) * 0.72);
+  const edge = Math.min(0.55, 0.85 * k);
+  g.addColorStop(0, "rgba(210,100,74,0)");
+  g.addColorStop(0.62, "rgba(210,100,74,0)");
+  g.addColorStop(1, `rgba(210,100,74,${edge})`);
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, w, h);
 }

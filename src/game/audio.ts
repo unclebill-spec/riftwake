@@ -1,3 +1,21 @@
+/** Feel-only stingers (Fun batch 3). None of these change damage or HP. */
+export const STINGER = {
+  /** Ignore hit() calls closer together than this (seconds). */
+  hitGap: 0.045,
+  killHz: 520,
+  killDur: 0.065,
+  killEliteHz: [740, 1040] as const,
+  killEliteDur: [0.06, 0.1] as const,
+  waveHz: 349,
+  waveDur: 0.2,
+  twistHz: 960,
+  twistDur: 0.05,
+  shrineHz: [880, 1318] as const,
+  shrineDur: [0.12, 0.18] as const,
+  surgeHz: [698, 1046] as const,
+  surgeDur: [0.08, 0.14] as const,
+} as const;
+
 export class AudioBus {
   ctx: AudioContext | null = null;
   master = 0.7;
@@ -7,6 +25,8 @@ export class AudioBus {
   private nextNote = 0;
   private step = 0;
   private started = false;
+  /** ctx.currentTime of the last hit() tone that actually played. */
+  private lastHitAt = -Infinity;
 
   ensure(): void {
     if (!this.ctx) {
@@ -74,7 +94,41 @@ export class AudioBus {
   }
 
   hit(): void {
+    if (!this.ctx || this.sfx <= 0.01 || this.master <= 0.01) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastHitAt < STINGER.hitGap) return;
+    this.lastHitAt = now;
     this.tone(160, 0.05, "sawtooth", 0.04);
+  }
+
+  /** Short chirp, higher than hit(). Elites get a brighter two-tone. */
+  kill(elite: boolean): void {
+    if (elite) {
+      this.tone(STINGER.killEliteHz[0], STINGER.killEliteDur[0], "square", 0.045);
+      this.tone(STINGER.killEliteHz[1], STINGER.killEliteDur[1], "sine", 0.035);
+    } else this.tone(STINGER.killHz, STINGER.killDur, "square", 0.045);
+  }
+
+  /** Soft mid tone when a wave banner starts. */
+  wave(): void {
+    this.tone(STINGER.waveHz, STINGER.waveDur, "sine", 0.03);
+  }
+
+  /** Sharp alert when a wave twist starts. */
+  twist(): void {
+    this.tone(STINGER.twistHz, STINGER.twistDur, "square", 0.055);
+  }
+
+  /** Soft chime when a rift shrine spawns. */
+  shrineAppear(): void {
+    this.tone(STINGER.shrineHz[0], STINGER.shrineDur[0], "sine", 0.028);
+    this.tone(STINGER.shrineHz[1], STINGER.shrineDur[1], "sine", 0.02);
+  }
+
+  /** Bright two-tone the first time the surge meter fills. */
+  surgeReady(): void {
+    this.tone(STINGER.surgeHz[0], STINGER.surgeDur[0], "triangle", 0.05);
+    this.tone(STINGER.surgeHz[1], STINGER.surgeDur[1], "sine", 0.04);
   }
 
   hurt(): void {

@@ -69,3 +69,41 @@ main:-webkit-full-screen {
     display: none !important;
   }
 }
+
+@keyframes rift-banner-in {
+  from {
+    opacity: 0.5;
+    scale: 0.92;
+  }
+
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+
+.rift-banner {
+  animation: rift-banner-in 0.18s ease-out both;
+}
+
+@keyframes rift-surge-ready {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.86;
+  }
+}
+
+.rift-surge-ready {
+  animation: rift-surge-ready 1.15s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rift-banner,
+  .rift-surge-ready {
+    animation: none !important;
+  }
+}
