@@ -1,4 +1,4 @@
-import { ARENA_SIZE, BUFFS, PICKUP_TEXT_TIME, ELITE_MOVE, HURT_FLASH, SHRINE, SURGE, IMPACT_TIME, NUM_TIME, PLUS_TIME, TWIST, type Game } from "@/game/sim";
+import { ARENA_SIZE, BUFFS, PICKUP_TEXT_TIME, ELITE_MOVE, HURT_FLASH, hurtWashActive, SHRINE, SURGE, IMPACT_TIME, NUM_TIME, PLUS_TIME, TWIST, type Game } from "@/game/sim";
 import {
   blit,
   drawFloorTile,
@@ -285,7 +285,7 @@ export function renderGame(game: Game, ctx: CanvasRenderingContext2D, w: number,
   ctx.restore();
   vignette(ctx, w, h);
   if (game.hurtFlash > HURT_FLASH.drawAt) hurtVignette(ctx, w, h, game.hurtFlash);
-  if (game.player.hurtCd > 0.5) {
+  if (hurtWashActive(game)) {
     ctx.fillStyle = "rgba(180, 40, 32, 0.16)";
     ctx.fillRect(0, 0, w, h);
   }

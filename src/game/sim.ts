@@ -2127,6 +2127,10 @@ const MAX_NUMS = 40;
 export type DmgNum = { alive: boolean; x: number; y: number; v: number; t: number; color: string; text: string };
 /** Feel-only red edge when the player takes damage. Not HP and not damage. */
 export const HURT_FLASH = { peak: 0.35, decay: 6, drawAt: 0.02 };
+/** Full-screen hurt wash (render). Same window as before (hurtCd > 0.5) but only after a real hit — shield blocks keep hurtCd i-frames and skip the wash. */
+export function hurtWashActive(g: { player: { hurtCd: number }; hurtFlash: number }): boolean {
+  return g.player.hurtCd > 0.5 && g.hurtFlash > HURT_FLASH.drawAt;
+}
 
 /** Hit-feel tuning (BALANCE.md "Juice"); none of these change damage or HP. */
 export const JUICE = {
