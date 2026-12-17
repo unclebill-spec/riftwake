@@ -1,5 +1,5 @@
 import { AudioBus } from "@/game/audio";
-import { PICKUP_LABEL, POWER_HEX, powerKey } from "@/game/drops";
+import { DROP_POP, PICKUP_LABEL, POWER_HEX, dropColor, powerKey } from "@/game/drops";
 import {
   ARENA,
   DIFF,
@@ -55,6 +55,15 @@ export const IMPACT_TIME = 0.42;
 
 /** Cosmetic spell impact burst (transient, never saved, no RNG use so sims stay deterministic). */
 export type Impact = { alive: boolean; x: number; y: number; type: ShotType | "enemy"; t: number };
+
+/** Crisp kill ring. Feel only: does not change hit-stop, shake, surge, or drops. */
+export const KILL_POP_TIME = 0.2;
+const MAX_KILL_POP = 16;
+type KillPop = { alive: boolean; x: number; y: number; t: number; elite: boolean; big: boolean };
+
+function makeKillPop(): KillPop {
+  return { alive: false, x: 0, y: 0, t: 0, elite: false, big: false };
+}
 
 function makeEnemy(): Enemy {
   return {
@@ -117,6 +126,7 @@ function makeDrop(): Drop {
     gear: null,
     weapon: null,
     grace: 0,
+    age: DROP_POP,
   };
 }
 
@@ -136,6 +146,7 @@ export class Game {
   readonly parts: Part[] = Array.from({ length: MAX_PART }, makePart);
   readonly beams: Beam[] = Array.from({ length: MAX_B }, makeBeam);
   readonly impacts: Impact[] = Array.from({ length: MAX_FX }, () => ({ alive: false, x: 0, y: 0, type: "bolt" as ShotType | "enemy", t: 0 }));
+  readonly killPops: KillPop[] = Array.from({ length: MAX_KILL_POP }, makeKillPop);
   props: Prop[] = [];
   /** Snow / ice / water areas: visual only (walkable, no slide). */
   zones: TerrainZone[] = [];
@@ -178,6 +189,8 @@ export class Game {
   viewH = 540;
   time = 0;
   kills = 0;
+  /** Kills this wave. Cosmetic: every 10th gets a slightly bigger sparkle. Reset in openWave. Never saved. */
+  waveKills = 0;
   banner = "";
   bannerT = 0;
   clearedLevel = 1;
@@ -309,6 +322,7 @@ export class Game {
             d.x = this.player.x + dx;
             d.y = this.player.y + dy;
             d.grace = 0.3;
+            d.age = DROP_POP;
             d.mod = null;
             d.shot = null;
             d.kind = weapon ? "weapon" : "gear";
@@ -499,6 +513,7 @@ export class Game {
     this.wave = 1;
     this.time = 0;
     this.kills = 0;
+    this.waveKills = 0;
     this.fought = false;
     this.eliteLeft = false;
     this.gap = 0.5;
@@ -533,7 +548,11 @@ export class Game {
     for (const n of this.nums) n.alive = false;
     for (const e of this.enemies) e.alive = false;
     for (const p of this.projs) p.alive = false;
-    for (const d of this.drops) d.alive = false;
+    for (const d of this.drops) {
+      d.alive = false;
+      d.age = DROP_POP;
+    }
+    for (const k of this.killPops) k.alive = false;
     for (const p of this.parts) p.alive = false;
     for (const b of this.beams) b.alive = false;
     for (const f of this.impacts) f.alive = false;
@@ -1179,6 +1198,7 @@ export class Game {
   }
 
   private openWave(): void {
+    this.waveKills = 0;
     const diff = DIFF[this.diffIndex] ?? DIFF[2];
     let count = Math.round((16 + this.wave * 6) * diff.count * (1 + (this.level - 1) * 0.04));
     if (this.quick) count = Math.min(6, Math.max(4, count));
@@ -1789,11 +1809,15 @@ export class Game {
     this.hitStop = Math.max(this.hitStop, e.elite ? JUICE.stopEliteKill : JUICE.stopKill);
     this.shake = Math.min(JUICE.shakeCap, this.shake + (e.elite ? JUICE.shakeEliteKill : JUICE.shakeKill));
     this.kills += 1;
+    this.waveKills += 1;
     this.surgeMeter = Math.min(SURGE.max, this.surgeMeter + (e.elite ? SURGE.elite : SURGE.kill));
     this.noteSurgeReady();
     this.audio.kill(e.elite);
     this.burst(e.x, e.y, e.elite ? "#e0b15a" : "#c8c2b4", e.elite ? 10 : 5);
     const elite = e.elite;
+    const tenth = this.waveKills % 10 === 0;
+    this.spawnKillPop(e.x, e.y, elite, tenth);
+    if (tenth) this.burst(e.x, e.y, elite ? "#e0b15a" : "#c8c2b4", 4, 1.15, true);
     if (elite || this.rng() < 0.18) this.spawnDrop(e.x, e.y, elite);
   }
 
@@ -1816,6 +1840,7 @@ export class Game {
       d.x = this.player.x + Math.cos(a) * 150;
       d.y = this.player.y + Math.sin(a) * 110;
       d.grace = 9999;
+      d.age = DROP_POP;
       d.kind = item.kind;
       d.mod = item.mod ?? null;
       d.shot = item.shot ?? null;
@@ -1833,6 +1858,7 @@ export class Game {
     d.x = x;
     d.y = y;
     d.grace = 0.25;
+    d.age = 0;
     d.mod = null;
     d.shot = null;
     d.gear = null;
@@ -1853,6 +1879,19 @@ export class Game {
       d.kind = "type";
       d.shot = SHOTS[Math.floor(this.rng() * SHOTS.length)] ?? "bolt";
     } else d.kind = "rage";
+    this.burst(x, y, dropColor(d), 6, 0.85, true);
+  }
+
+  /** Feel-only expanding ring at a kill. Reuses the oldest slot when the pool is full. */
+  private spawnKillPop(x: number, y: number, elite: boolean, big: boolean): void {
+    let slot = this.killPops.find((p) => !p.alive);
+    if (!slot) slot = this.killPops.reduce((a, b) => (b.t > a.t ? b : a));
+    slot.alive = true;
+    slot.x = x;
+    slot.y = y;
+    slot.t = 0;
+    slot.elite = elite;
+    slot.big = big;
   }
 
   private dropsStep(dt: number): void {
@@ -1861,6 +1900,7 @@ export class Game {
     for (const d of this.drops) {
       if (!d?.alive) continue;
       d.grace = Math.max(0, d.grace - dt);
+      if (d.age < 8) d.age += dt;
       const dist = Math.hypot(d.x - this.player.x, d.y - this.player.y);
       if (dist >= 24 * (this.buff === "magnet" ? SHRINE.magnet : 1) || d.grace > 0) continue;
       if (d.kind === "gear" || d.kind === "weapon") this.autoEquip(d);
@@ -1965,6 +2005,11 @@ export class Game {
   /** Advances impact bursts (also used by the screenshot harness). */
   stepFx(dt: number): void {
     this.surgeFx = Math.max(0, this.surgeFx - dt);
+    for (const k of this.killPops) {
+      if (!k.alive) continue;
+      k.t += dt;
+      if (k.t >= KILL_POP_TIME) k.alive = false;
+    }
     for (const n of this.nums) {
       if (!n.alive) continue;
       n.t += dt;

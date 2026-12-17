@@ -1,4 +1,4 @@
-import { ARENA_SIZE, BUFFS, PICKUP_TEXT_TIME, ELITE_MOVE, HURT_FLASH, hurtWashActive, SHRINE, SURGE, IMPACT_TIME, NUM_TIME, PLUS_TIME, TWIST, type Game } from "@/game/sim";
+import { ARENA_SIZE, BUFFS, PICKUP_TEXT_TIME, ELITE_MOVE, HURT_FLASH, hurtWashActive, KILL_POP_TIME, SHRINE, SURGE, IMPACT_TIME, NUM_TIME, PLUS_TIME, TWIST, type Game } from "@/game/sim";
 import {
   blit,
   drawFloorTile,
@@ -26,12 +26,19 @@ import { hash2 } from "@/game/rng";
 import type { Prop, ShotType } from "@/game/types";
 import { behindBuilding, drawTerrainProp, drawZones, zoneCanvas } from "@/game/terrainArt";
 import { monsterName } from "@/game/types";
-import { DROP_HALO_WORLD, DROP_ICON_WORLD, GEAR_HEX, POWER_GLYPH, POWER_HEX, powerKey } from "@/game/drops";
+import { DROP_HALO_WORLD, DROP_ICON_WORLD, DROP_POP, GEAR_HEX, POWER_GLYPH, dropColor, dropPopScale, dropTwinkle, powerKey, showDropHint } from "@/game/drops";
 import { drawOrb, drawPotion, isPotionKey } from "@/game/pickupArt";
 
 const TILE = 48;
 /** World drawn smaller so more of the rift fits on screen. */
 export const VIEW_ZOOM = 0.58;
+/** CSS px of a world-space stroke while the view zoom is applied. */
+const cssPx = (px: number) => px / VIEW_ZOOM;
+/** Damage numbers, in CSS px (screen space). Big hits and combo words use the larger size. */
+const NUM_PX = 14;
+const NUM_BIG_PX = 17;
+/** Ranged aim line. Matches the 0.42 s telegraph in sim.ts. Visual phase only. */
+const RANGED_TEL = 0.42;
 const SHOT: Record<ShotType, string> = {
   bolt: "rgba(94,242,255,0.95)",
   beam: "rgba(255,74,216,0.95)",
@@ -86,12 +93,12 @@ export function renderGame(game: Game, ctx: CanvasRenderingContext2D, w: number,
     return;
   }
   const shake = game.shake;
-  const sx = Math.sin(now * 0.04) * shake;
-  const sy = Math.cos(now * 0.033) * shake;
+  const shx = Math.sin(now * 0.04) * shake;
+  const shy = Math.cos(now * 0.033) * shake;
   const worldW = w / VIEW_ZOOM;
   const worldH = h / VIEW_ZOOM;
   ctx.save();
-  ctx.translate(w / 2 + sx, h / 2 + sy);
+  ctx.translate(w / 2 + shx, h / 2 + shy);
   ctx.scale(VIEW_ZOOM, VIEW_ZOOM);
   ctx.translate(-game.camX, -game.camY);
   drawFloor(game, ctx, worldW, worldH);
@@ -141,6 +148,12 @@ export function renderGame(game: Game, ctx: CanvasRenderingContext2D, w: number,
     ctx.beginPath();
     ctx.arc(r.x, r.y, TWIST.rainR, 0, Math.PI * 2);
     ctx.fill();
+  }
+  // Ranged aim lines sit on the ground, under sprites, so they never tint the hero.
+  for (let i = 0; i < game.enemies.length; i++) {
+    const e = game.enemies[i];
+    if (!e?.alive || e.telegraph <= 0) continue;
+    drawRangedTelegraph(ctx, e, game.player.x, game.player.y);
   }
   let n = 0;
   const push = (y: number, k: number, i: number) => {
@@ -281,6 +294,9 @@ export function renderGame(game: Game, ctx: CanvasRenderingContext2D, w: number,
     ctx.globalAlpha = Math.max(0, p.life / p.max);
     light(ctx, p.x, p.y, 8 + p.size, p.color, 0.8);
   }
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = "source-over";
+  drawKillPops(ctx, game);
   drawNums(ctx, game);
   ctx.restore();
   vignette(ctx, w, h);
@@ -295,6 +311,7 @@ export function renderGame(game: Game, ctx: CanvasRenderingContext2D, w: number,
     ctx.strokeRect(8, 8, w - 16, h - 16);
   }
   if (game.wave >= 5) drawArrow(ctx, game, w, h);
+  drawDropHints(ctx, game, w, h, shx, shy);
 }
 
 function drawMenu(ctx: CanvasRenderingContext2D, w: number, h: number, now: number): void {
@@ -412,9 +429,14 @@ function drawDrop(ctx: CanvasRenderingContext2D, game: Game, index: number, now:
   const bob = Math.sin(now * 0.005 + index) * 3;
   const pulse = 0.5 + 0.5 * Math.sin(now * 0.006 + index * 1.7);
   const key = powerKey(d);
-  const color = key ? POWER_HEX[key] : GEAR_HEX;
+  const color = dropColor(d);
   const size = DROP_ICON_WORLD;
   const cy = d.y - size * 0.55 + bob;
+  const pop = dropPopScale(d.age);
+  ctx.save();
+  ctx.translate(d.x, d.y);
+  ctx.scale(pop, pop);
+  ctx.translate(-d.x, -d.y);
   // Ground halo.
   ctx.save();
   ctx.globalAlpha = 0.35 + 0.25 * pulse;
@@ -462,6 +484,11 @@ function drawDrop(ctx: CanvasRenderingContext2D, game: Game, index: number, now:
     drawIcon(ctx, icon, d.x - half + 4, cy - half + 4, size - 8);
   }
   ctx.restore();
+  ctx.restore();
+  if (d.age >= DROP_POP) {
+    const tw = dropTwinkle(index, now);
+    if (tw.on) paintTwinkle(ctx, d.x, cy, color, tw);
+  }
 }
 
 function drawPortal(ctx: CanvasRenderingContext2D, game: Game, now: number): void {
@@ -532,7 +559,7 @@ function drawEnemyBody(ctx: CanvasRenderingContext2D, game: Game, e: Game["enemi
   }
 }
 
-function drawEnemyExtras(ctx: CanvasRenderingContext2D, game: Game, e: Game["enemies"][number]): void {
+function drawEnemyExtras(ctx: CanvasRenderingContext2D, _game: Game, e: Game["enemies"][number]): void {
   const zoom = Math.hypot(ctx.getTransform().a, ctx.getTransform().b) || 1;
   const boss = (e.elite || SPECIAL_KINDS.has(e.kind)) && hasBoss(e.kind);
   const feet = e.y + e.radius * 0.7;
@@ -544,13 +571,76 @@ function drawEnemyExtras(ctx: CanvasRenderingContext2D, game: Game, e: Game["ene
     const labelY = boss ? feet - (38 * Math.max(2, Math.round(zoom * 5.2))) / zoom - 4 : e.y - 58 * 1.6;
     ctx.fillText(`Elite ${monsterName(e.kind)}`, e.x, labelY);
   }
-  if (e.telegraph > 0) {
-    ctx.strokeStyle = "rgba(210,70,60,0.7)";
+}
+
+/**
+ * Ranged wind-up (vampire / angel / sphinx). Thick danger-red aim line with a dark outline,
+ * dashes and ticks that march toward the hero, and a small pulsing ring on the shooter.
+ * Timing stays 0.42 s. Drawn under sprites.
+ */
+function drawRangedTelegraph(ctx: CanvasRenderingContext2D, e: Game["enemies"][number], hx: number, hy: number): void {
+  const dx = hx - e.x;
+  const dy = hy - e.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = dx / len;
+  const ny = dy / len;
+  const px = -ny;
+  const py = nx;
+  const hold = 22;
+  const end = Math.max(0, len - hold);
+  const left = Math.max(0, e.telegraph);
+  const progress = 1 - Math.min(1, left / RANGED_TEL);
+  const dash = cssPx(11);
+  const gap = cssPx(8);
+  const span = dash + gap;
+  const travel = progress * span * 6;
+  ctx.save();
+  ctx.lineCap = "butt";
+  ctx.lineJoin = "miter";
+  if (end > 8) {
+    ctx.setLineDash([dash, gap]);
+    ctx.lineDashOffset = -travel;
     ctx.beginPath();
     ctx.moveTo(e.x, e.y);
-    ctx.lineTo(game.player.x, game.player.y);
+    ctx.lineTo(e.x + nx * end, e.y + ny * end);
+    ctx.strokeStyle = "#14161c";
+    ctx.lineWidth = cssPx(5);
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(210,70,60,0.95)";
+    ctx.lineWidth = cssPx(3);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.lineDashOffset = 0;
+    const tick = cssPx(3.5);
+    const start = ((travel % span) + span) % span;
+    ctx.beginPath();
+    for (let d = start + gap * 0.5; d < end; d += span) {
+      const x = e.x + nx * d;
+      const y = e.y + ny * d;
+      ctx.moveTo(x - px * tick, y - py * tick);
+      ctx.lineTo(x + px * tick, y + py * tick);
+    }
+    ctx.strokeStyle = "#14161c";
+    ctx.lineWidth = cssPx(4);
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(210,70,60,0.95)";
+    ctx.lineWidth = cssPx(2);
     ctx.stroke();
   }
+  const phase = Math.floor((RANGED_TEL - left) * 14);
+  const ring = (e.elite ? e.radius + 16 : e.radius + 11) + (phase % 2 ? cssPx(3) : 0);
+  const ry = e.y + 3;
+  ctx.beginPath();
+  ctx.ellipse(e.x, ry, ring, ring * 0.42, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = "#14161c";
+  ctx.lineWidth = cssPx(4);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.ellipse(e.x, ry, ring, ring * 0.42, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = phase % 2 ? "rgba(210,70,60,0.95)" : "rgba(210,70,60,0.65)";
+  ctx.lineWidth = cssPx(2);
+  ctx.stroke();
+  ctx.restore();
 }
 
 function drawHero(ctx: CanvasRenderingContext2D, game: Game): void {
@@ -598,27 +688,68 @@ let darkGradInit = false;
 const DARK = { clearR: 120, fadeR: 200, alpha: 0.62, spriteAlpha: 0.8 };
 const RIM: [number, number][] = [[-1.5, 0], [1.5, 0], [0, -1.5], [0, 1.5]];
 
-/** Damage-number pops: quick scale-up then rise and step-fade (no smooth ramp). */
+/** Damage numbers in CSS px so they stay readable at VIEW_ZOOM. Same pop, colours, and stepped fade. */
 function drawNums(ctx: CanvasRenderingContext2D, game: Game): void {
-  ctx.globalAlpha = 1;
+  const m = ctx.getTransform();
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalCompositeOperation = "source-over";
   ctx.textAlign = "center";
+  ctx.textBaseline = "alphabetic";
+  ctx.lineJoin = "miter";
   for (const n of game.nums) {
     if (!n.alive) continue;
     const t = n.t / NUM_TIME;
-    const size = n.v === 0 ? 22 : n.v >= 40 ? 21 : 16;
+    const size = n.v === 0 || n.v >= 40 ? NUM_BIG_PX : NUM_PX;
     const pop = t < 0.15 ? 1.35 : 1;
     ctx.font = `bold ${Math.round(size * pop)}px Outfit, sans-serif`;
     ctx.globalAlpha = t > 0.7 ? 0.55 : 1;
-    const x = Math.round(n.x);
-    const y = Math.round(n.y);
-    ctx.fillStyle = "#14161c";
-    ctx.fillText(n.text, x + 1, y + 1);
-    ctx.fillText(n.text, x - 1, y + 1);
+    const x = Math.round(m.a * n.x + m.c * n.y + m.e);
+    const y = Math.round(m.b * n.x + m.d * n.y + m.f);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "#14161c";
+    ctx.strokeText(n.text, x, y);
     ctx.fillStyle = n.color;
     ctx.fillText(n.text, x, y);
   }
-  ctx.globalAlpha = 1;
+  ctx.restore();
+}
+
+/** Crisp kill ring (~0.2 s). Normals are bone #c8c2b4; elites are gold. */
+function drawKillPops(ctx: CanvasRenderingContext2D, game: Game): void {
+  for (const p of game.killPops) {
+    if (!p.alive) continue;
+    const k = Math.max(0, Math.min(1, p.t / KILL_POP_TIME));
+    const reach = (p.elite ? 34 : 24) * (p.big ? 1.45 : 1);
+    const r = 6 + k * reach;
+    const color = p.elite ? "#e0b15a" : "#c8c2b4";
+    ctx.save();
+    ctx.globalAlpha = k < 0.55 ? 1 : 0.5;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+    ctx.strokeStyle = "#14161c";
+    ctx.lineWidth = cssPx(p.big ? 5 : 4);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = cssPx(p.big ? 3 : 2);
+    ctx.stroke();
+    if (!p.elite) {
+      const n = p.big ? 4 : 3;
+      const s = p.big ? 4 : 3;
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2 - 0.4;
+        const x = Math.round(p.x + Math.cos(a) * r * 0.72);
+        const y = Math.round(p.y + Math.sin(a) * r * 0.72);
+        ctx.fillStyle = "#14161c";
+        ctx.fillRect(x - 1, y - 1, s + 2, s + 2);
+        ctx.fillStyle = color;
+        ctx.fillRect(x, y, s, s);
+      }
+    }
+    ctx.restore();
+  }
 }
 
 function drawPlus(ctx: CanvasRenderingContext2D, x: number, y: number, k: number): void {
@@ -678,6 +809,67 @@ function hurtVignette(ctx: CanvasRenderingContext2D, w: number, h: number, k: nu
   g.addColorStop(1, `rgba(210,100,74,${edge})`);
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, w, h);
+}
+
+/** 1–2 CSS px sparkle. Drawn in screen space so the zoom does not shrink it away. */
+function paintTwinkle(ctx: CanvasRenderingContext2D, x: number, y: number, color: string, tw: { x: number; y: number; size: number }): void {
+  const m = ctx.getTransform();
+  const sx = Math.round(m.a * x + m.c * y + m.e) + tw.x;
+  const sy = Math.round(m.b * x + m.d * y + m.f) + tw.y;
+  const s = tw.size;
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = "#14161c";
+  ctx.fillRect(sx - 1, sy - 1, s + 2, s + 2);
+  ctx.fillStyle = color;
+  ctx.fillRect(sx, sy, s, s);
+  ctx.restore();
+}
+
+/** Small edge chevron for a nearby off-screen drop. Pickup radius is unchanged. */
+function drawDropHints(ctx: CanvasRenderingContext2D, game: Game, w: number, h: number, shx: number, shy: number): void {
+  const screen = Math.max(w, h) / VIEW_ZOOM;
+  const inset = 18;
+  for (let i = 0; i < game.drops.length; i++) {
+    const d = game.drops[i];
+    if (!d?.alive) continue;
+    const dx = d.x - game.player.x;
+    const dy = d.y - game.player.y;
+    const dist = Math.hypot(dx, dy);
+    const sx = (d.x - game.camX) * VIEW_ZOOM + w / 2 + shx;
+    const sy = (d.y - game.camY) * VIEW_ZOOM + h / 2 + shy;
+    const onScreen = sx > -20 && sy > -20 && sx < w + 20 && sy < h + 20;
+    if (!showDropHint(dist, screen, onScreen)) continue;
+    const ang = Math.atan2(dy, dx);
+    const hw = w / 2 - inset;
+    const hh = h / 2 - inset;
+    const c = Math.cos(ang);
+    const s = Math.sin(ang);
+    const t = 1 / Math.max(Math.abs(c) / hw, Math.abs(s) / hh);
+    const side = ((i % 3) - 1) * 10;
+    ctx.save();
+    ctx.translate(w / 2 + c * t, h / 2 + s * t);
+    ctx.rotate(ang);
+    ctx.translate(0, side);
+    ctx.fillStyle = "#14161c";
+    ctx.beginPath();
+    ctx.moveTo(7, 0);
+    ctx.lineTo(0, 5);
+    ctx.lineTo(-5, 0);
+    ctx.lineTo(0, -5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = dropColor(d);
+    ctx.beginPath();
+    ctx.moveTo(5, 0);
+    ctx.lineTo(0, 3);
+    ctx.lineTo(-3, 0);
+    ctx.lineTo(0, -3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
 }
 
 function drawArrow(ctx: CanvasRenderingContext2D, game: Game, w: number, h: number): void {

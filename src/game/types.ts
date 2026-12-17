@@ -157,6 +157,8 @@ export type Drop = {
   gear: Gear | null;
   weapon: Weapon | null;
   grace: number;
+  /** Seconds since this drop spawned. Cosmetic pop only. Never saved. */
+  age: number;
 };
 
 export type Part = {
