@@ -9,7 +9,7 @@ function browserImage(src: string): HTMLImageElement | null {
   return img;
 }
 
-const atlasImg = browserImage(`${import.meta.env.BASE_URL}game/sprites/atlas.png?v=9`);
+const atlasImg = browserImage(`${import.meta.env.BASE_URL}game/sprites/atlas.webp?v=10`);
 const iconImg = browserImage(`${import.meta.env.BASE_URL}game/sprites/icons.png`);
 // Reused spell FX (Gravewake fx2/gen/wow2): 6 rows x 4 frames of 32x16 art, pointing +x.
 const floorImg: Record<string, HTMLImageElement | null> = {};
@@ -839,9 +839,11 @@ export function drawNamedProp(ctx: CanvasRenderingContext2D, name: string, x: nu
   ctx.beginPath();
   ctx.ellipse(sx, sy - 1, w * 0.42, Math.max(2, w * 0.12), 0, 0, Math.PI * 2);
   ctx.fill();
-  ctx.shadowColor = glow;
-  ctx.shadowBlur = 10 + pulse * 10;
-  ctx.drawImage(propSheet, a.x, a.y, a.w, a.h, sx - Math.floor(w / 2), sy - hh, w, hh);
+  const prevC = glowColor, prevB = glowBlur;
+  glowColor = glow; glowBlur = Math.round((10 + pulse * 10) / 2) * 2;
+  const [gc, pad] = glowCell(`prop|${a.x}|${a.y}|${a.w}|${a.h}`, w, hh, (g, p) => g.drawImage(propSheet!, a.x, a.y, a.w, a.h, p, p, w, hh));
+  glowColor = prevC; glowBlur = prevB;
+  ctx.drawImage(gc, sx - Math.floor(w / 2) - pad, sy - hh - pad);
   ctx.restore();
   return true;
 }
@@ -865,8 +867,15 @@ export function drawGroundProp(ctx: CanvasRenderingContext2D, biome: string, x: 
   ctx.beginPath();
   ctx.ellipse(sx, sy - 1, w * 0.42, Math.max(2, w * 0.12), 0, 0, Math.PI * 2);
   ctx.fill();
-  if (a.glow) { ctx.shadowColor = a.glow; ctx.shadowBlur = 12; }
-  ctx.drawImage(propSheet, a.x, a.y, a.w, a.h, sx - Math.floor(w / 2), sy - hh, w, hh);
+  if (a.glow) {
+    const prevC = glowColor, prevB = glowBlur;
+    glowColor = a.glow; glowBlur = 12;
+    const [gc, pad] = glowCell(`prop|${a.x}|${a.y}|${a.w}|${a.h}`, w, hh, (g, p) => g.drawImage(propSheet!, a.x, a.y, a.w, a.h, p, p, w, hh));
+    glowColor = prevC; glowBlur = prevB;
+    ctx.drawImage(gc, sx - Math.floor(w / 2) - pad, sy - hh - pad);
+  } else {
+    ctx.drawImage(propSheet, a.x, a.y, a.w, a.h, sx - Math.floor(w / 2), sy - hh, w, hh);
+  }
   ctx.restore();
   return true;
 }
